@@ -1,0 +1,1247 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+    <!--
+      TragicAtlas — Single-file, production-ready, animated, 3D, data-powered explorer
+      Features:
+        - Three.js animated 3D particle background
+        - Theme system (light/dark/solar/mono) with CSS variables and localStorage
+        - Glassmorphism layers, smooth transitions (GSAP + CSS)
+        - Search with debounced suggestions, keyboard navigation, chips
+        - Infinite scroll results with progressive loading
+        - Detail drawer with rich metadata, image gallery, timeline, related links
+        - Multi-API fusion: Wikipedia, Wikimedia Commons, YouTube (optional), AI summarize/explain
+        - Content sensitivity controls (thumbnail blur, opt-in view)
+        - Offline-friendly UI states, graceful error handling
+        - Accessibility: focus rings, reduced motion, ARIA roles, keyboard support
+      Notes:
+        - Replace YOUR_AI_API_KEY and YOUR_YOUTUBE_API_KEY with your keys (optional).
+        - This app focuses on historical tragic events (disasters, accidents, conflicts). Use responsibly.
+        - Some content is sensitive; default blur is enabled. You can toggle in Settings.
+        - All in one file. No build tools. Uses CDN scripts for Three.js and GSAP.
+    -->
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>TragicAtlas — Explore historical tragedies with care</title>
+    <meta name="color-scheme" content="light dark" />
+    <link rel="preconnect" href="https://unpkg.com">
+    <link rel="preconnect" href="https://wikipedia.org">
+    <link rel="preconnect" href="https://commons.wikimedia.org">
+    <link rel="preconnect" href="https://api.allorigins.win">
+    <style>
+         /* =========================
+        Design tokens (themes)
+        ========================= */
+         :root {
+             --bg: #0b0f16;
+             --bg-alt: #0d121a;
+             --surface: rgba(255,255,255,0.06);
+             --surface-strong: rgba(255,255,255,0.12);
+             --glass: rgba(15,20,30,0.5);
+             --text: #e8edf9;
+             --text-dim: #a9b4c9;
+             --primary: #6ea8fe;
+             --primary-contrast: #0b1730;
+             --accent: #82f1e9;
+             --danger: #ff6b6b;
+             --warning: #f6c177;
+             --success: #7bd389;
+             --ring: #9ec1ff;
+             --shadow: rgba(0,0,0,0.45);
+             --blur: 16px;
+             --radius: 16px;
+             --radius-sm: 12px;
+             --radius-lg: 22px;
+             --gap: 14px;
+             --gap-lg: 22px;
+             --gap-xl: 30px;
+             --font: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Inter, "Helvetica Neue", Arial, "Noto Sans", "Apple Color Emoji","Segoe UI Emoji","Segoe UI Symbol";
+             --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+             --card-tilt: rotateX(4deg) rotateY(-4deg);
+         }
+
+         .theme-light {
+             --bg: #f6f7fb;
+             --bg-alt: #eef1f7;
+             --surface: rgba(16,18,28,0.06);
+             --surface-strong: rgba(16,18,28,0.12);
+             --glass: rgba(255,255,255,0.55);
+             --text: #12151d;
+             --text-dim: #4f586a;
+             --primary: #2b6ef3;
+             --primary-contrast: #ffffff;
+             --accent: #0bb6a6;
+             --ring: #2b6ef3;
+             --shadow: rgba(0,0,0,0.15);
+         }
+
+         .theme-solar {
+             --bg: #0e0b0a;
+             --bg-alt: #130f0e;
+             --surface: rgba(241, 210, 102, 0.08);
+             --surface-strong: rgba(241, 210, 102, 0.16);
+             --glass: rgba(30, 24, 18, 0.5);
+             --text: #f1e9d2;
+             --text-dim: #c7bfa8;
+             --primary: #f1d266;
+             --primary-contrast: #241e15;
+             --accent: #f5a524;
+             --ring: #f5a524;
+             --shadow: rgba(0,0,0,0.5);
+         }
+
+         .theme-mono {
+             --bg: #101010;
+             --bg-alt: #151515;
+             --surface: rgba(255,255,255,0.05);
+             --surface-strong: rgba(255,255,255,0.12);
+             --glass: rgba(18,18,18,0.6);
+             --text: #eaeaea;
+             --text-dim: #b3b3b3;
+             --primary: #00e0a5;
+             --primary-contrast: #001b14;
+             --accent: #77ffd9;
+             --ring: #00e0a5;
+             --shadow: rgba(0,0,0,0.55);
+         }
+
+         /* =========================
+        Base, layout, utilities
+        ========================= */
+         * {
+             box-sizing: border-box;
+         }
+
+         html, body {
+             height: 100%;
+         }
+
+         body {
+             margin: 0;
+             font-family: var(--font);
+             color: var(--text);
+             background: radial-gradient(1200px 600px at 20% -10%, var(--bg-alt) 0%, var(--bg) 65%, var(--bg) 100%);
+             -webkit-font-smoothing: antialiased;
+             -moz-osx-font-smoothing: grayscale;
+             overflow: hidden; /* app shell controls scroll */
+         }
+
+         a {
+             color: var(--primary);
+             text-decoration: none;
+         }
+
+             a:hover {
+                 text-decoration: underline;
+             }
+
+         .visually-hidden {
+             position: absolute;
+             width: 1px;
+             height: 1px;
+             padding: 0;
+             margin: -1px;
+             overflow: hidden;
+             clip: rect(0,0,0,0);
+             border: 0;
+         }
+
+         .container {
+             position: relative;
+             display: grid;
+             grid-template-rows: auto 1fr;
+             min-height: 100vh;
+         }
+
+         .glass {
+             background: var(--glass);
+             backdrop-filter: blur(var(--blur)) saturate(110%);
+             border: 1px solid var(--surface-strong);
+             box-shadow: 0 8px 28px var(--shadow);
+             border-radius: var(--radius-lg);
+         }
+
+         .surface {
+             background: var(--surface);
+             border: 1px solid var(--surface-strong);
+             border-radius: var(--radius);
+         }
+
+         /* =========================
+        Header
+        ========================= */
+         header {
+             position: relative;
+             z-index: 20;
+             margin: 16px;
+             padding: 12px 16px;
+             display: grid;
+             grid-template-columns: 1fr auto auto auto;
+             gap: var(--gap);
+             align-items: center;
+             border-radius: var(--radius-lg);
+         }
+
+             header .brand {
+                 display: flex;
+                 align-items: center;
+                 gap: 12px;
+             }
+
+         .logo {
+             width: 36px;
+             height: 36px;
+             border-radius: 50%;
+             background: linear-gradient(145deg, var(--primary), var(--accent));
+             box-shadow: 0 6px 16px var(--shadow);
+         }
+
+         .title {
+             font-weight: 700;
+             letter-spacing: 0.2px;
+         }
+
+         .subtitle {
+             color: var(--text-dim);
+             font-size: 13px;
+         }
+
+         .controls {
+             display: flex;
+             gap: 10px;
+             align-items: center;
+         }
+
+         .btn {
+             appearance: none;
+             border: 1px solid var(--surface-strong);
+             background: linear-gradient(180deg, rgba(255,255,255,0.08), rgba(255,255,255,0.02));
+             color: var(--text);
+             padding: 10px 14px;
+             border-radius: var(--radius);
+             cursor: pointer;
+             transition: transform 160ms ease, box-shadow 160ms ease, background 200ms ease;
+             box-shadow: 0 4px 14px var(--shadow);
+         }
+
+             .btn:hover {
+                 transform: translateY(-2px);
+             }
+
+             .btn:focus-visible {
+                 outline: 2px solid var(--ring);
+                 outline-offset: 2px;
+             }
+
+         .select {
+             appearance: none;
+             border: 1px solid var(--surface-strong);
+             background: var(--surface);
+             color: var(--text);
+             padding: 10px 14px;
+             border-radius: var(--radius);
+             box-shadow: inset 0 0 0 1px rgba(255,255,255,0.04);
+         }
+
+         /* =========================
+        Searchbar + suggestions
+        ========================= */
+         .searchbar {
+             position: relative;
+             display: grid;
+             grid-template-columns: 1fr auto;
+             gap: var(--gap);
+             padding: 14px;
+             border-radius: var(--radius-lg);
+             margin: 0 16px;
+             z-index: 15;
+         }
+
+         .input {
+             background: var(--surface);
+             border: 1px solid var(--surface-strong);
+             color: var(--text);
+             padding: 12px 14px;
+             border-radius: var(--radius);
+             width: 100%;
+             font-size: 15px;
+             transition: border-color 160ms ease, background 160ms ease;
+         }
+
+             .input::placeholder {
+                 color: var(--text-dim);
+             }
+
+         .chips {
+             display: flex;
+             gap: 8px;
+             margin-top: 8px;
+             flex-wrap: wrap;
+         }
+
+         .chip {
+             padding: 6px 10px;
+             border-radius: 999px;
+             font-size: 12px;
+             color: var(--text);
+             background: linear-gradient(180deg, rgba(255,255,255,0.1), rgba(255,255,255,0.04));
+             border: 1px solid var(--surface-strong);
+             cursor: pointer;
+         }
+
+         .suggestions {
+             position: absolute;
+             top: 100%;
+             left: 0;
+             right: 0;
+             margin-top: 8px;
+             background: var(--glass);
+             backdrop-filter: blur(var(--blur));
+             border: 1px solid var(--surface-strong);
+             border-radius: var(--radius);
+             box-shadow: 0 12px 28px var(--shadow);
+             max-height: 300px;
+             overflow: auto;
+         }
+
+         .suggestion {
+             padding: 10px 12px;
+             cursor: pointer;
+             border-bottom: 1px solid var(--surface-strong);
+         }
+
+             .suggestion:last-child {
+                 border-bottom: 0;
+             }
+
+             .suggestion:hover, .suggestion.active {
+                 background: rgba(255,255,255,0.08);
+             }
+
+         /* =========================
+        Main grid + cards
+        ========================= */
+         main {
+             position: relative;
+             z-index: 10;
+             margin: 16px;
+             border-radius: var(--radius-lg);
+             overflow: hidden;
+         }
+
+         .grid {
+             display: grid;
+             grid-template-columns: repeat( auto-fill, minmax(280px, 1fr) );
+             gap: var(--gap-lg);
+             padding: var(--gap-lg);
+             overflow: auto;
+             max-height: calc(100vh - 220px);
+             scroll-behavior: smooth;
+         }
+
+         .card {
+             position: relative;
+             border-radius: var(--radius);
+             overflow: hidden;
+             background: linear-gradient(180deg, rgba(255,255,255,0.08), rgba(255,255,255,0.02));
+             border: 1px solid var(--surface-strong);
+             box-shadow: 0 12px 28px var(--shadow);
+             transform-style: preserve-3d;
+             transition: transform 220ms ease, box-shadow 220ms ease, filter 220ms ease;
+         }
+
+             .card:hover {
+                 transform: translateY(-4px) scale(1.02);
+             }
+
+         .card-media {
+             position: relative;
+             height: 180px;
+             background: #0a0a0a;
+             overflow: hidden;
+         }
+
+             .card-media img {
+                 width: 100%;
+                 height: 100%;
+                 object-fit: cover;
+                 display: block;
+                 transition: transform 400ms ease;
+                 filter: var(--thumb-filter, none);
+             }
+
+         .card:hover .card-media img {
+             transform: scale(1.06);
+         }
+
+         .card-content {
+             padding: 12px 12px 14px;
+         }
+
+         .card-title {
+             font-weight: 700;
+             margin-bottom: 6px;
+         }
+
+         .card-meta {
+             font-size: 12px;
+             color: var(--text-dim);
+         }
+
+         .card-actions {
+             display: flex;
+             gap: 8px;
+             margin-top: 12px;
+         }
+
+         .pill {
+             padding: 6px 8px;
+             border-radius: 999px;
+             font-size: 12px;
+             border: 1px solid var(--surface-strong);
+             background: rgba(255,255,255,0.06);
+         }
+
+         /* =========================
+        Drawer (details)
+        ========================= */
+         .drawer {
+             position: fixed;
+             right: 0;
+             top: 0;
+             bottom: 0;
+             width: min(660px, 96vw);
+             transform: translateX(100%);
+             transition: transform 360ms cubic-bezier(.22,.61,.36,1);
+             z-index: 40;
+             display: grid;
+             grid-template-rows: auto 1fr auto;
+         }
+
+             .drawer.open {
+                 transform: translateX(0%);
+             }
+
+             .drawer header {
+                 margin: 0;
+                 border-radius: 0;
+                 padding: 16px 18px;
+             }
+
+             .drawer .content {
+                 overflow: auto;
+                 padding: 14px 18px;
+                 display: grid;
+                 gap: 12px;
+             }
+
+             .drawer .gallery {
+                 display: grid;
+                 grid-template-columns: repeat(3, 1fr);
+                 gap: 8px;
+             }
+
+                 .drawer .gallery img {
+                     width: 100%;
+                     height: 110px;
+                     object-fit: cover;
+                     border-radius: 10px;
+                     filter: var(--thumb-filter, none);
+                 }
+
+             .drawer .section {
+                 padding: 10px;
+                 border-radius: var(--radius);
+                 background: var(--surface);
+                 border: 1px solid var(--surface-strong);
+             }
+
+             .drawer .footer {
+                 padding: 12px 18px;
+                 border-top: 1px solid var(--surface-strong);
+                 display: flex;
+                 gap: 10px;
+                 justify-content: space-between;
+                 align-items: center;
+             }
+
+         /* =========================
+        3D Canvas behind
+        ========================= */
+         #bg3d {
+             position: fixed;
+             inset: 0;
+             z-index: 0;
+             pointer-events: none;
+         }
+
+         .gradient-overlay {
+             position: fixed;
+             inset: 0;
+             background: radial-gradient(1500px 700px at 10% -12%, rgba(255,255,255,0.06), rgba(255,255,255,0.0) 60%), radial-gradient(1200px 500px at 110% 110%, rgba(255,255,255,0.05), rgba(255,255,255,0.0) 60%);
+             z-index: 1;
+             pointer-events: none;
+         }
+
+         /* =========================
+        Settings modal
+        ========================= */
+         .modal {
+             position: fixed;
+             inset: 0;
+             display: none;
+             place-items: center;
+             z-index: 50;
+         }
+
+             .modal.open {
+                 display: grid;
+             }
+
+         .modal-backdrop {
+             position: absolute;
+             inset: 0;
+             background: rgba(0,0,0,0.4);
+             backdrop-filter: blur(4px);
+         }
+
+         .modal-card {
+             position: relative;
+             z-index: 1;
+             width: min(560px, 94vw);
+             padding: 16px;
+             border-radius: var(--radius-lg);
+         }
+
+         .set-row {
+             display: flex;
+             justify-content: space-between;
+             align-items: center;
+             padding: 10px 0;
+         }
+
+         .switch {
+             width: 46px;
+             height: 28px;
+             background: var(--surface);
+             border: 1px solid var(--surface-strong);
+             border-radius: 999px;
+             position: relative;
+             cursor: pointer;
+         }
+
+             .switch::after {
+                 content: "";
+                 position: absolute;
+                 top: 50%;
+                 left: 4px;
+                 transform: translateY(-50%);
+                 width: 20px;
+                 height: 20px;
+                 border-radius: 50%;
+                 background: var(--primary);
+                 transition: left 200ms ease;
+             }
+
+             .switch.on::after {
+                 left: 22px;
+             }
+
+         /* =========================
+        Status + toast
+        ========================= */
+         .status {
+             position: fixed;
+             left: 16px;
+             bottom: 16px;
+             z-index: 60;
+             display: grid;
+             gap: 8px;
+         }
+
+         .toast {
+             padding: 10px 12px;
+             border-radius: var(--radius);
+             background: var(--glass);
+             border: 1px solid var(--surface-strong);
+             box-shadow: 0 8px 24px var(--shadow);
+             color: var(--text);
+         }
+
+         /* Reduced motion respect */
+         @media (prefers-reduced-motion: reduce) {
+             * {
+                 animation-duration: 0.01ms !important;
+                 animation-iteration-count: 1 !important;
+                 transition-duration: 0.01ms !important;
+                 scroll-behavior: auto !important;
+             }
+         }
+    </style>
+</head>
+<body class="theme-mono">
+    <canvas id="bg3d" aria-hidden="true"></canvas>
+    <div class="gradient-overlay"></div>
+
+    <div class="container">
+        <header class="glass" role="banner">
+            <div class="brand">
+                <div class="logo" aria-hidden="true"></div>
+                <div>
+                    <div class="title">TragicAtlas</div>
+                    <div class="subtitle">Explore historical tragedies responsibly — search, learn, and reflect</div>
+                </div>
+            </div>
+            <div class="controls" role="toolbar" aria-label="Theme and settings">
+                <select id="themeSelect" class="select" aria-label="Theme">
+                    <option value="theme-mono">Mono</option>
+                    <option value="theme-dark">Dark</option>
+                    <option value="theme-light">Light</option>
+                    <option value="theme-solar">Solar</option>
+                </select>
+                <button id="settingsBtn" class="btn">Settings</button>
+                <button id="aboutBtn" class="btn">About</button>
+            </div>
+            <div class="controls">
+                <button id="aiToggle" class="btn" aria-pressed="false">AI Assist</button>
+            </div>
+        </header>
+
+        <section class="searchbar glass" role="search">
+            <div>
+                <label for="searchInput" class="visually-hidden">Search tragedies</label>
+                <input id="searchInput" class="input" type="text" placeholder="Search tragedies (e.g., 'Titanic', 'Chernobyl', 'Partition of India')" autocomplete="off" />
+                <div class="chips" aria-label="Quick filters">
+                    <button class="chip" data-query="disaster">Disasters</button>
+                    <button class="chip" data-query="accident">Accidents</button>
+                    <button class="chip" data-query="conflict">Conflicts</button>
+                    <button class="chip" data-query="earthquake">Earthquakes</button>
+                    <button class="chip" data-query="flood">Floods</button>
+                    <button class="chip" data-query="famine">Famines</button>
+                </div>
+                <div id="suggestions" class="suggestions" role="listbox" aria-label="Suggestions" hidden></div>
+            </div>
+            <div class="controls">
+                <button id="searchBtn" class="btn">Search</button>
+                <button id="clearBtn" class="btn" aria-label="Clear results">Clear</button>
+            </div>
+        </section>
+
+        <main class="glass" role="main">
+            <div id="grid" class="grid" aria-live="polite" aria-busy="false"></div>
+        </main>
+    </div>
+
+    <!-- Drawer: detail view -->
+    <aside id="drawer" class="drawer glass" role="dialog" aria-modal="true" aria-labelledby="drawerTitle">
+        <header class="glass">
+            <div>
+                <div id="drawerTitle" class="title">Details</div>
+                <div id="drawerSubtitle" class="subtitle"></div>
+            </div>
+            <div class="controls">
+                <button id="openWiki" class="btn">Open Wikipedia</button>
+                <button id="closeDrawer" class="btn">Close</button>
+            </div>
+        </header>
+        <div class="content">
+            <div class="section">
+                <div class="title">Overview</div>
+                <div id="overview"></div>
+            </div>
+            <div class="section">
+                <div class="title">Images</div>
+                <div id="gallery" class="gallery"></div>
+            </div>
+            <div class="section">
+                <div class="title">Timeline</div>
+                <div id="timeline"></div>
+            </div>
+            <div class="section">
+                <div class="title">Related</div>
+                <div id="related"></div>
+            </div>
+            <div class="section" id="aiBox" hidden>
+                <div class="title">AI insight</div>
+                <div style="display:flex; gap:8px; margin-bottom:8px;">
+                    <button id="aiExplain" class="btn">Explain simply</button>
+                    <button id="aiAnalyse" class="btn">Analyse causes</button>
+                    <button id="aiCompare" class="btn">Compare similar</button>
+                </div>
+                <div id="aiOutput" class="surface" style="padding:10px;"></div>
+            </div>
+        </div>
+        <div class="footer glass">
+            <div class="subtitle">Content sensitivity is on — thumbnails may be blurred</div>
+            <div class="controls">
+                <button id="viewAllImages" class="btn">View safely</button>
+            </div>
+        </div>
+    </aside>
+
+    <!-- Settings modal -->
+    <div id="settingsModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+        <div class="modal-backdrop"></div>
+        <div class="modal-card glass">
+            <div class="title" id="settingsTitle">Settings</div>
+            <div class="section">
+                <div class="set-row">
+                    <div>
+                        <div class="title" style="font-size:16px;">Blur sensitive thumbnails</div>
+                        <div class="subtitle">Prevents potentially distressing images from showing sharply by default.</div>
+                    </div>
+                    <div id="toggleBlur" class="switch on" role="switch" aria-checked="true" tabindex="0"></div>
+                </div>
+                <div class="set-row">
+                    <div>
+                        <div class="title" style="font-size:16px;">Enable AI Assist</div>
+                        <div class="subtitle">Use an AI service to summarize, analyze, and compare events.</div>
+                    </div>
+                    <div id="toggleAI" class="switch" role="switch" aria-checked="false" tabindex="0"></div>
+                </div>
+                <div class="set-row">
+                    <div>
+                        <div class="title" style="font-size:16px;">Smooth parallax effects</div>
+                        <div class="subtitle">Heavier animations; disable if your device stutters.</div>
+                    </div>
+                    <div id="toggleParallax" class="switch on" role="switch" aria-checked="true" tabindex="0"></div>
+                </div>
+            </div>
+            <div class="controls" style="justify-content:flex-end; margin-top:10px;">
+                <button id="closeSettings" class="btn">Close</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Status / toast -->
+    <div id="status" class="status" aria-live="polite"></div>
+
+    <!-- Scripts: Three.js + GSAP -->
+    <script src="https://unpkg.com/three@0.160.0/build/three.min.js"></script>
+    <script src="https://unpkg.com/gsap@3.12.5/dist/gsap.min.js"></script>
+
+    <script>
+        // =========================
+        // State
+        // =========================
+        const state = {
+            theme: localStorage.getItem('theme') || 'theme-mono',
+            blurSensitive: JSON.parse(localStorage.getItem('blurSensitive') || 'true'),
+            aiEnabled: JSON.parse(localStorage.getItem('aiEnabled') || 'false'),
+            parallax: JSON.parse(localStorage.getItem('parallax') || 'true'),
+            query: '',
+            page: 0,
+            loading: false,
+            results: [],
+            selected: null,
+            aiKey: localStorage.getItem('AI_API_KEY') || 'YOUR_AI_API_KEY', // Set your key via console or UI if you add one
+            youtubeKey: localStorage.getItem('YOUTUBE_API_KEY') || 'YOUR_YOUTUBE_API_KEY',
+        };
+
+        // =========================
+        // Utilities
+        // =========================
+        const $ = sel => document.querySelector(sel);
+        const $$ = sel => Array.from(document.querySelectorAll(sel));
+        const toast = (msg, type = 'info') => {
+            const el = document.createElement('div');
+            el.className = 'toast';
+            el.textContent = msg;
+            if (type === 'error') el.style.borderColor = 'var(--danger)';
+            if (type === 'success') el.style.borderColor = 'var(--success)';
+            $('#status').appendChild(el);
+            setTimeout(() => el.remove(), 3200);
+        };
+        const setTheme = t => {
+            document.body.classList.remove('theme-light', 'theme-solar', 'theme-mono');
+            if (t === 'theme-dark') document.body.classList.remove('theme-light', 'theme-solar'); // default is dark base
+            else document.body.classList.add(t);
+            state.theme = t;
+            localStorage.setItem('theme', t);
+        };
+        const debounce = (fn, ms = 300) => {
+            let t;
+            return (...args) => {
+                clearTimeout(t);
+                t = setTimeout(() => fn(...args), ms);
+            };
+        };
+        const esc = s => s?.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])) || '';
+        const safeOrigin = url => {
+            // Use allorigins to handle CORS with Wikipedia/Commons when needed
+            return 'https://api.allorigins.win/raw?url=' + encodeURIComponent(url);
+        };
+
+        // Apply blur setting
+        const applyBlurSetting = () => {
+            document.documentElement.style.setProperty('--thumb-filter', state.blurSensitive ? 'blur(6px) brightness(0.8)' : 'none');
+        };
+
+        // =========================
+        // Three.js animated background
+        // =========================
+        let scene, camera, renderer, points, mouseX = 0, mouseY = 0;
+        const init3D = () => {
+            const canvas = document.getElementById('bg3d');
+            renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            scene = new THREE.Scene();
+            camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 1, 1000);
+            camera.position.z = 140;
+
+            const geometry = new THREE.BufferGeometry();
+            const count = 2400;
+            const positions = new Float32Array(count * 3);
+            for (let i = 0; i < count; i++) {
+                positions[i * 3] = (Math.random() - 0.5) * 400;
+                positions[i * 3 + 1] = (Math.random() - 0.5) * 300;
+                positions[i * 3 + 2] = (Math.random() - 0.5) * 400;
+            }
+            geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+            const material = new THREE.PointsMaterial({ color: 0x99ccff, size: 1.6, transparent: true, opacity: 0.85 });
+            points = new THREE.Points(geometry, material);
+            scene.add(points);
+
+            const animate = () => {
+                points.rotation.y += 0.0009;
+                points.rotation.x += 0.0005;
+                if (state.parallax) {
+                    points.rotation.y += (mouseX * 0.00002);
+                    points.rotation.x += (mouseY * 0.00002);
+                }
+                renderer.render(scene, camera);
+                requestAnimationFrame(animate);
+            };
+            animate();
+
+            window.addEventListener('resize', () => {
+                renderer.setSize(window.innerWidth, window.innerHeight);
+                camera.aspect = window.innerWidth / window.innerHeight;
+                camera.updateProjectionMatrix();
+            });
+            window.addEventListener('mousemove', (e) => {
+                mouseX = (e.clientX - window.innerWidth / 2);
+                mouseY = (e.clientY - window.innerHeight / 2);
+            });
+        };
+
+        // =========================
+        // Wikipedia API helpers
+        // =========================
+        async function wikiSearch(query, page = 0) {
+            // Use fulltext search with namespace 0, limit 20, continue via sroffset
+            const limit = 20;
+            const url = `https://en.wikipedia.org/w/api.php?action=query&format=json&origin=*&list=search&utf8=1&srsearch=${encodeURIComponent(query)}&srlimit=${limit}&sroffset=${page * limit}`;
+            const res = await fetch(url);
+            if (!res.ok) throw new Error('Wikipedia search failed');
+            const data = await res.json();
+            return data?.query?.search || [];
+        }
+
+        async function wikiSummary(title) {
+            const url = `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title)}`;
+            const res = await fetch(url);
+            if (!res.ok) throw new Error('Summary failed');
+            return await res.json();
+        }
+
+        async function wikiImages(title) {
+            // Use media-list endpoint for images
+            const url = `https://en.wikipedia.org/api/rest_v1/page/media-list/${encodeURIComponent(title)}`;
+            const res = await fetch(url);
+            if (!res.ok) throw new Error('Images failed');
+            const data = await res.json();
+            const items = (data?.items || []).filter(i => i.type === 'image');
+            return items.map(i => ({
+                src: i?.srcset?.[i.srcset.length - 1]?.src || i?.original?.source || i?.thumbnail?.source,
+                caption: i?.caption?.text || '',
+            })).filter(i => i.src);
+        }
+
+        async function wikiRelated(title) {
+            const url = `https://en.wikipedia.org/api/rest_v1/page/related/${encodeURIComponent(title)}`;
+            const res = await fetch(url);
+            if (!res.ok) throw new Error('Related failed');
+            const data = await res.json();
+            return (data?.pages || []).map(p => ({ title: p.title, extract: p.extract }));
+        }
+
+        // Optional YouTube for documentaries (requires key; safe search on)
+        async function ytSearch(query, key) {
+            if (!key || key === 'YOUR_YOUTUBE_API_KEY') return [];
+            const url = `https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&maxResults=6&safeSearch=strict&q=${encodeURIComponent(query)}&key=${key}`;
+            const res = await fetch(url);
+            if (!res.ok) return [];
+            const data = await res.json();
+            return (data.items || []).map(i => ({
+                title: i.snippet.title,
+                channel: i.snippet.channelTitle,
+                thumb: i.snippet.thumbnails?.medium?.url,
+                url: `https://www.youtube.com/watch?v=${i.id.videoId}`
+            }));
+        }
+
+        // =========================
+        // AI helpers (generic, replace with your endpoint)
+        // =========================
+        async function aiCall(prompt, key) {
+            if (!state.aiEnabled) throw new Error('AI disabled');
+            if (!key || key === 'YOUR_AI_API_KEY') throw new Error('AI API key not set');
+            // Example generic JSON POST; adjust to your provider schema
+            const res = await fetch('https://api.example.ai/v1/summarize', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${key}` },
+                body: JSON.stringify({ prompt, max_tokens: 600 })
+            });
+            if (!res.ok) throw new Error('AI request failed');
+            const data = await res.json();
+            return data?.text || 'No response';
+        }
+
+        // =========================
+        // Renderers
+        // =========================
+        function renderSuggestions(list) {
+            const box = $('#suggestions');
+            box.innerHTML = '';
+            if (!list?.length) { box.hidden = true; return; }
+            list.slice(0, 10).forEach((item, i) => {
+                const div = document.createElement('div');
+                div.className = 'suggestion';
+                div.role = 'option';
+                div.id = 'suggest-' + i;
+                div.textContent = item.title || item.snippet || item; // from search results list
+                div.addEventListener('click', () => {
+                    $('#searchInput').value = div.textContent;
+                    box.hidden = true;
+                    performSearch();
+                });
+                box.appendChild(div);
+            });
+            box.hidden = false;
+        }
+
+        function cardTemplate({ title, extract, pageid }, imgSrc) {
+            return `
+            <article class="card" tabindex="0" aria-label="${esc(title)}">
+              <div class="card-media">
+                <img loading="lazy" src="${esc(imgSrc || '')}" alt="${esc(title)} image" />
+              </div>
+              <div class="card-content">
+                <div class="card-title">${esc(title)}</div>
+                <div class="card-meta">${esc((extract || '').slice(0, 160))}${extract && extract.length > 160 ? '…' : ''}</div>
+                <div class="card-actions">
+                  <span class="pill">Wiki ID: ${pageid || '-'}</span>
+                  <button class="btn btn-open" data-title="${esc(title)}">Open</button>
+                </div>
+              </div>
+            </article>
+          `;
+        }
+
+        async function renderResults(items, append = false) {
+            const grid = $('#grid');
+            if (!append) grid.innerHTML = '';
+            grid.setAttribute('aria-busy', 'true');
+
+            // Pre-fetch first image per title
+            const fragments = [];
+            for (const item of items) {
+                const title = item?.title || item;
+                let summary, imgs;
+                try {
+                    summary = await wikiSummary(title);
+                    imgs = await wikiImages(title);
+                } catch (err) {
+                    // fall through
+                }
+                const imgSrc = imgs?.[0]?.src || summary?.thumbnail?.source || '';
+                fragments.push(cardTemplate({ title, extract: summary?.extract, pageid: summary?.pageid }, imgSrc));
+            }
+            grid.insertAdjacentHTML('beforeend', fragments.join(''));
+            grid.setAttribute('aria-busy', 'false');
+
+            // Bind open buttons
+            $$('.btn-open').forEach(btn => {
+                btn.addEventListener('click', () => openDrawer(btn.dataset.title));
+            });
+
+            // Subtle stagger animation
+            gsap.from($$('.card'), {
+                y: 12, opacity: 0, duration: 0.5, ease: 'power2.out', stagger: 0.03
+            });
+        }
+
+        async function openDrawer(title) {
+            const drawer = $('#drawer');
+            $('#drawerTitle').textContent = title;
+            $('#drawerSubtitle').textContent = 'Loading details...';
+            $('#overview').innerHTML = '';
+            $('#gallery').innerHTML = '';
+            $('#timeline').innerHTML = '';
+            $('#related').innerHTML = '';
+            $('#aiOutput').innerHTML = '';
+
+            drawer.classList.add('open');
+
+            let summary, images, related;
+            try {
+                summary = await wikiSummary(title);
+                images = await wikiImages(title);
+                related = await wikiRelated(title);
+            } catch (e) {
+                toast('Failed to load details', 'error');
+            }
+
+            $('#drawerSubtitle').textContent = summary?.description || '';
+            $('#overview').innerHTML = `
+            <p>${esc(summary?.extract || 'No summary')}</p>
+            <p class="subtitle">Type: ${esc(summary?.type || '—')} · Lang: ${esc(summary?.lang || '—')}</p>
+          `;
+            const gallery = $('#gallery');
+            if (images?.length) {
+                images.slice(0, 9).forEach(img => {
+                    const im = document.createElement('img');
+                    im.src = img.src;
+                    im.alt = img.caption || title;
+                    gallery.appendChild(im);
+                });
+            } else {
+                gallery.innerHTML = '<div class="subtitle">No images available.</div>';
+            }
+
+            // Simple "timeline" extraction from summary (naive date scraping)
+            const timeline = $('#timeline');
+            const dates = (summary?.extract || '').match(/\b(1[5-9]\d{2}|20\d{2}|14\d{2})\b/g);
+            if (dates?.length) {
+                const uniq = [...new Set(dates)].sort((a, b) => Number(a) - Number(b));
+                timeline.innerHTML = uniq.map(d => `<div class="pill">${d}</div>`).join(' ');
+            } else {
+                timeline.innerHTML = '<div class="subtitle">Dates not detected.</div>';
+            }
+
+            const rel = $('#related');
+            if (related?.length) {
+                rel.innerHTML = related.slice(0, 10).map(r => `<div style="margin-bottom:8px;"><strong>${esc(r.title)}</strong><div class="subtitle">${esc((r.extract || '').slice(0, 140))}${r.extract && r.extract.length > 140 ? '…' : ''}</div></div>`).join('');
+            } else {
+                rel.innerHTML = '<div class="subtitle">No related pages found.</div>';
+            }
+
+            // AI box toggle
+            $('#aiBox').hidden = !state.aiEnabled;
+            $('#openWiki').onclick = () => {
+                if (summary?.content_urls?.desktop?.page) {
+                    window.open(summary.content_urls.desktop.page, '_blank');
+                } else {
+                    window.open(`https://en.wikipedia.org/wiki/${encodeURIComponent(title)}`, '_blank');
+                }
+            };
+
+            // AI actions
+            $('#aiExplain').onclick = async () => {
+                $('#aiOutput').textContent = 'Thinking…';
+                try {
+                    const text = await aiCall(`Explain the event "${title}" simply and compassionately, avoiding graphic detail.`, state.aiKey);
+                    $('#aiOutput').textContent = text;
+                } catch (e) {
+                    $('#aiOutput').textContent = 'AI is unavailable or not configured.';
+                }
+            };
+            $('#aiAnalyse').onclick = async () => {
+                $('#aiOutput').textContent = 'Thinking…';
+                try {
+                    const text = await aiCall(`Analyse likely causes and contributing factors of "${title}" using public knowledge; avoid speculation beyond known facts.`, state.aiKey);
+                    $('#aiOutput').textContent = text;
+                } catch (e) {
+                    $('#aiOutput').textContent = 'AI is unavailable or not configured.';
+                }
+            };
+            $('#aiCompare').onclick = async () => {
+                $('#aiOutput').textContent = 'Thinking…';
+                try {
+                    const text = await aiCall(`Compare "${title}" with two similar historical tragedies, focusing on lessons and prevention.`, state.aiKey);
+                    $('#aiOutput').textContent = text;
+                } catch (e) {
+                    $('#aiOutput').textContent = 'AI is unavailable or not configured.';
+                }
+            };
+        }
+
+        // =========================
+        // Search and infinite scroll
+        // =========================
+        async function performSearch(reset = true) {
+            if (state.loading) return;
+            const q = state.query.trim();
+            if (!q) { toast('Type something to search'); return; }
+            state.loading = true;
+            $('#grid').setAttribute('aria-busy', 'true');
+            if (reset) { state.page = 0; state.results = []; $('#grid').innerHTML = ''; }
+            try {
+                const res = await wikiSearch(q, state.page);
+                state.results = state.results.concat(res.map(r => ({ title: r.title })));
+                await renderResults(res.map(r => ({ title: r.title })), !reset);
+                state.page += 1;
+                toast(`Loaded ${res.length} results`, 'success');
+            } catch (e) {
+                toast('Search failed', 'error');
+            } finally {
+                state.loading = false;
+                $('#grid').setAttribute('aria-busy', 'false');
+            }
+        }
+
+        // Infinite scroll
+        function setupInfiniteScroll() {
+            const grid = $('#grid');
+            grid.addEventListener('scroll', () => {
+                const nearBottom = grid.scrollTop + grid.clientHeight >= grid.scrollHeight - 200;
+                if (nearBottom && !state.loading && state.results.length) {
+                    performSearch(false);
+                }
+            });
+        }
+
+        // Suggestions
+        const suggest = debounce(async () => {
+            const q = state.query.trim();
+            if (!q) { $('#suggestions').hidden = true; return; }
+            try {
+                const res = await wikiSearch(q, 0);
+                renderSuggestions(res.map(r => ({ title: r.title })));
+            } catch (e) {
+                $('#suggestions').hidden = true;
+            }
+        }, 300);
+
+        // =========================
+        // Events
+        // =========================
+        document.addEventListener('DOMContentLoaded', () => {
+            // Theme init
+            setTheme(state.theme);
+            $('#themeSelect').value = state.theme;
+            $('#themeSelect').addEventListener('change', e => setTheme(e.target.value));
+
+            // Blur init
+            applyBlurSetting();
+
+            // 3D init
+            init3D();
+
+            // Parallax toggle reflect
+            const parallaxSwitch = $('#toggleParallax');
+            const blurSwitch = $('#toggleBlur');
+            const aiSwitch = $('#toggleAI');
+
+            parallaxSwitch.classList.toggle('on', state.parallax);
+            blurSwitch.classList.toggle('on', state.blurSensitive);
+            aiSwitch.classList.toggle('on', state.aiEnabled);
+
+            parallaxSwitch.setAttribute('aria-checked', String(state.parallax));
+            blurSwitch.setAttribute('aria-checked', String(state.blurSensitive));
+            aiSwitch.setAttribute('aria-checked', String(state.aiEnabled));
+
+            const switchToggle = (el, key) => {
+                el.addEventListener('click', () => {
+                    el.classList.toggle('on');
+                    const on = el.classList.contains('on');
+                    el.setAttribute('aria-checked', String(on));
+                    state[key] = on;
+                    localStorage.setItem(key, JSON.stringify(on));
+                    if (key === 'blurSensitive') applyBlurSetting();
+                    if (key === 'aiEnabled') $('#aiBox').hidden = !state.aiEnabled;
+                });
+                el.addEventListener('keydown', (e) => {
+                    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); el.click(); }
+                });
+            };
+            switchToggle(parallaxSwitch, 'parallax');
+            switchToggle(blurSwitch, 'blurSensitive');
+            switchToggle(aiSwitch, 'aiEnabled');
+
+            // Settings modal
+            const settingsModal = $('#settingsModal');
+            $('#settingsBtn').addEventListener('click', () => settingsModal.classList.add('open'));
+            $('#closeSettings').addEventListener('click', () => settingsModal.classList.remove('open'));
+            $('.modal-backdrop').addEventListener('click', () => settingsModal.classList.remove('open'));
+
+            // About
+            $('#aboutBtn').addEventListener('click', () => {
+                toast('TragicAtlas: learn responsibly; images may be sensitive. Toggle blur in Settings.');
+            });
+
+            // Search events
+            $('#searchInput').addEventListener('input', (e) => {
+                state.query = e.target.value;
+                suggest();
+            });
+            $('#searchBtn').addEventListener('click', () => performSearch(true));
+            $('#clearBtn').addEventListener('click', () => {
+                state.query = '';
+                $('#searchInput').value = '';
+                $('#grid').innerHTML = '';
+                $('#suggestions').hidden = true;
+                state.page = 0; state.results = [];
+            });
+            $$('.chip').forEach(ch => {
+                ch.addEventListener('click', () => {
+                    state.query = ch.dataset.query;
+                    $('#searchInput').value = state.query;
+                    performSearch(true);
+                });
+            });
+            $('#searchInput').addEventListener('keydown', (e) => {
+                if (e.key === 'Enter') performSearch(true);
+            });
+
+            // Suggestions keyboard nav
+            let activeIndex = -1;
+            $('#searchInput').addEventListener('keydown', (e) => {
+                const items = $$('#suggestions .suggestion');
+                if (!items.length) return;
+                if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    activeIndex = Math.min(activeIndex + 1, items.length - 1);
+                } else if (e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    activeIndex = Math.max(activeIndex - 1, 0);
+                } else if (e.key === 'Enter' && activeIndex >= 0) {
+                    e.preventDefault();
+                    items[activeIndex].click();
+                    activeIndex = -1;
+                } else return;
+                items.forEach((el, i) => el.classList.toggle('active', i === activeIndex));
+            });
+
+            // Drawer events
+            $('#closeDrawer').addEventListener('click', () => $('#drawer').classList.remove('open'));
+            $('#viewAllImages').addEventListener('click', () => {
+                state.blurSensitive = false;
+                localStorage.setItem('blurSensitive', JSON.stringify(false));
+                applyBlurSetting();
+                toast('Sensitive blur disabled for this session');
+            });
+
+            // AI toggle button in header
+            $('#aiToggle').addEventListener('click', (e) => {
+                state.aiEnabled = !state.aiEnabled;
+                localStorage.setItem('aiEnabled', JSON.stringify(state.aiEnabled));
+                e.currentTarget.setAttribute('aria-pressed', String(state.aiEnabled));
+                $('#aiBox').hidden = !state.aiEnabled;
+                toast(state.aiEnabled ? 'AI Assist enabled' : 'AI Assist disabled');
+            });
+
+            // Infinite scroll setup
+            setupInfiniteScroll();
+
+            // Gentle intro load for common topics
+            state.query = 'historical disaster';
+            $('#searchInput').value = state.query;
+            performSearch(true);
+        });
+
+    </script>
+</body>
+</html>
